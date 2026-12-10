@@ -4,20 +4,31 @@
 #import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
 
+static NSString *const kPrefsSuite = @"com.olegmmg.camunlockprefs";
 static NSString *const kPrefsFile = @"/var/jb/var/mobile/Library/Preferences/com.olegmmg.camunlockprefs.plist";
 static NSString *const kReloadNotif = @"com.olegmmg.camunlockprefs/ReloadPrefs";
 
 static NSMutableDictionary *LoadPrefsDict(void) {
-    NSMutableDictionary *dict = [NSMutableDictionary dictionaryWithContentsOfFile:kPrefsFile];
-    return dict ?: [NSMutableDictionary dictionary];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    NSDictionary *dict = [defaults dictionaryRepresentation];
+    NSMutableDictionary *res = [NSMutableDictionary dictionaryWithContentsOfFile:kPrefsFile] ?: [NSMutableDictionary dictionary];
+    if (dict[@"faceVector"]) res[@"faceVector"] = dict[@"faceVector"];
+    if (dict[@"enabled"] != nil) res[@"enabled"] = dict[@"enabled"];
+    if (dict[@"autoDismiss"] != nil) res[@"autoDismiss"] = dict[@"autoDismiss"];
+    if (dict[@"threshold"] != nil) res[@"threshold"] = dict[@"threshold"];
+    return res;
 }
 
 static void SavePrefsDict(NSMutableDictionary *dict) {
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    for (NSString *key in dict) {
+        [defaults setObject:dict[key] forKey:key];
+    }
+    [defaults synchronize];
     [dict writeToFile:kPrefsFile atomically:YES];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge CFStringRef)kReloadNotif, NULL, NULL, YES);
 }
 
-// Извлечение нормализованного геометрического вектора лица из точек Vision
 static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
     VNFaceLandmarks2D *lm = face.landmarks;
     if (!lm || !lm.allPoints) return nil;
@@ -26,7 +37,6 @@ static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
     NSUInteger count = lm.allPoints.pointCount;
     if (count < 20) return nil;
 
-    // Считаем центр масс всех точек лица
     CGFloat cx = 0, cy = 0;
     for (NSUInteger i = 0; i < count; i++) {
         cx += pts[i].x;
@@ -35,7 +45,6 @@ static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
     cx /= count;
     cy /= count;
 
-    // Нормализуем масштаб (чтобы расстояние до камеры не влияло на результат)
     CGFloat norm = 0;
     NSMutableArray<NSNumber *> *vec = [NSMutableArray arrayWithCapacity:count * 2];
     for (NSUInteger i = 0; i < count; i++) {
@@ -148,7 +157,6 @@ static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
                 self.isCapturing = NO;
                 [self.session stopRunning];
 
-                // Усредняем 10 кадров для точного эталона
                 NSUInteger len = vec.count;
                 NSMutableArray<NSNumber *> *avgVec = [NSMutableArray arrayWithCapacity:len];
                 for (NSUInteger i = 0; i < len; i++) {
@@ -227,6 +235,9 @@ static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
 - (void)deleteFaceData {
     NSMutableDictionary *prefs = LoadPrefsDict();
     [prefs removeObjectForKey:@"faceVector"];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    [defaults removeObjectForKey:@"faceVector"];
+    [defaults synchronize];
     SavePrefsDict(prefs);
     [self reloadSpecifiers];
 }
@@ -243,8 +254,4 @@ static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
 }
 
 @end
-
-
-
-
 
