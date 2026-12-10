@@ -1,0 +1,28 @@
+name: Build Rootless Deb
+
+on:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Theos and ldid
+        run: |
+          brew install ldid
+          THEOS_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL3RoZW9zL3RoZW9zLmdpdA==" | base64 -d)
+          git clone --recursive "$THEOS_URL" /Users/runner/theos
+
+      - name: Build Package
+        env:
+          THEOS: /Users/runner/theos
+        run: make package FINALPACKAGE=1
+
+      - name: Upload Deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: CamUnlock-Deb
+          path: packages/*.deb
