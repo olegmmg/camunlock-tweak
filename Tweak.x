@@ -2,19 +2,21 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <Vision/Vision.h>
-#import <AudioToolbox/AudioToolbox.h>
-
-@interface SBUIBiometricResource : NSObject
-+ (instancetype)sharedInstance;
-- (void)_biometricEventOccurred:(NSUInteger)event;
-- (void)noteScreenWillTurnOff;
-@end
 
 @interface SBLockScreenManager : NSObject
 + (instancetype)sharedInstance;
 - (BOOL)isUILocked;
-- (void)unlockUIFromSource:(int)source withOptions:(id)options;
-- (void)setBiometricAutoUnlockingDisabled:(BOOL)disabled forReason:(id)reason;
+- (BOOL)unlockUIFromSource:(int)source withOptions:(id)options;
+- (void)_finishUIUnlockFromSource:(int)source withOptions:(id)options;
+@end
+
+@interface SBCoverSheetPresentationManager : NSObject
++ (instancetype)sharedInstance;
+- (void)setCoverSheetPresented:(BOOL)presented animated:(BOOL)animated withCompletion:(id)completion;
+@end
+
+@interface SBUIProudLockIconView : UIView
+- (void)setState:(NSInteger)state animated:(BOOL)animated;
 @end
 
 static NSString *const kPrefsPath = @"/var/jb/var/mobile/Library/Preferences/com.olegmmg.camunlockprefs.plist";
@@ -22,15 +24,44 @@ static NSString *const kPrefsNotification = @"com.olegmmg.camunlockprefs/ReloadP
 
 static BOOL isEnabled = YES;
 static BOOL autoDismiss = YES;
-static double matchThreshold = 0.94;
+static double matchThreshold = 0.90;
 static NSArray<NSNumber *> *savedFaceVector = nil;
 
 static AVCaptureSession *camSession = nil;
 static dispatch_queue_t camQueue = nil;
 static BOOL isScanning = NO;
 static NSTimer *timeoutTimer = nil;
+static UIView *statusDot = nil;
 
-// Извлечение вектора лица (аналогично модулю регистрации)
+static void ShowStatusDot(UIColor *color) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!statusDot) {
+            UIWindowScene *scene = nil;
+            for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+                if ([s isKindOfClass:[UIWindowScene class]]) {
+                    scene = (UIWindowScene *)s;
+                    break;
+                }
+            }
+            UIWindow *win = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 375, 100)];
+            win.windowLevel = 2500;
+            win.userInteractionEnabled = NO;
+            win.backgroundColor = [UIColor clearColor];
+            win.hidden = NO;
+
+            statusDot = [[UIView alloc] initWithFrame:CGRectMake(183.5, 48, 8, 8)];
+            statusDot.layer.cornerRadius = 4.0;
+            [win addSubview:statusDot];
+            CFRetain((__bridge CFTypeRef)win);
+        }
+        statusDot.backgroundColor = color;
+        statusDot.alpha = 1.0;
+        [UIView animateWithDuration:0.8 delay:0.6 options:0 animations:^{
+            statusDot.alpha = 0.0;
+        } completion:nil];
+    });
+}
+
 static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
     VNFaceLandmarks2D *lm = face.landmarks;
     if (!lm || !lm.allPoints) return nil;
@@ -65,7 +96,6 @@ static NSArray<NSNumber *> *ExtractFaceVector(VNFaceObservation *face) {
     return vec;
 }
 
-// Вычисление процента совпадения (Cosine Similarity)
 static double CompareVectors(NSArray<NSNumber *> *v1, NSArray<NSNumber *> *v2) {
     if (!v1 || !v2 || v1.count != v2.count || v1.count == 0) return 0.0;
     double dot = 0.0;
@@ -90,35 +120,46 @@ static void StopCameraScan(void) {
     }
 }
 
-// Вызов штатной анимации замка Face ID и разблокировка
+static SBUIProudLockIconView *currentLockIcon = nil;
+
+%hook SBUIProudLockIconView
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) {
+        currentLockIcon = self;
+    }
+}
+%end
+
 static void TriggerSystemFaceUnlock(void) {
     StopCameraScan();
+    ShowStatusDot([UIColor systemGreenColor]);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        SBLockScreenManager *lsManager = [objc_getClass("SBLockScreenManager") sharedInstance];
-        if (!lsManager || ![lsManager isUILocked]) return;
-
-        // 1. Отправляем системное событие успешной биометрии (раскрывает замок наверху)
-        SBUIBiometricResource *bioResource = [objc_getClass("SBUIBiometricResource") sharedInstance];
-        if (bioResource && [bioResource respondsToSelector:@selector(_biometricEventOccurred:)]) {
-            // Событие 3 = BiometricMatch (штатное раскрытие замка Face ID в iOS 15-16)
-            [bioResource _biometricEventOccurred:3];
+        // 1. Запускаем штатную анимацию раскрытия замка наверху
+        if (currentLockIcon && [currentLockIcon respondsToSelector:@selector(setState:animated:)]) {
+            [currentLockIcon setState:2 animated:YES]; // 2 = Unlocked (раскрытый замок)
         }
 
-        // Лёгкий тактильный отклик как при Face ID
         UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [haptic impactOccurred];
 
-        // 2. Если включён автопереход — убираем экран блокировки на рабочий стол
+        // 2. Снимаем экран блокировки iOS 16
         if (autoDismiss) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if ([lsManager isUILocked]) {
-                    [lsManager unlockUIFromSource:12 withOptions:nil];
+                SBLockScreenManager *lsManager = [objc_getClass("SBLockScreenManager") sharedInstance];
+                if (lsManager && [lsManager isUILocked]) {
+                    [lsManager unlockUIFromSource:12 withOptions:@{@"SBUIUnlockOptionsBypassPasscodeKey": @YES}];
+                }
+                SBCoverSheetPresentationManager *csManager = [objc_getClass("SBCoverSheetPresentationManager") sharedInstance];
+                if (csManager) {
+                    [csManager setCoverSheetPresented:NO animated:YES withCompletion:nil];
                 }
             });
         }
     });
 }
+
 @interface CUCameraDelegate : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
 
@@ -148,19 +189,50 @@ static void TriggerSystemFaceUnlock(void) {
 
 static CUCameraDelegate *camDelegate = nil;
 
+static void LoadPreferences(void) {
+    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:kPrefsPath];
+    if (!prefs) {
+        prefs = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.olegmmg.camunlockprefs.plist"];
+    }
+    isEnabled = prefs[@"enabled"] ? [prefs[@"enabled"] boolValue] : YES;
+    autoDismiss = prefs[@"autoDismiss"] ? [prefs[@"autoDismiss"] boolValue] : YES;
+    matchThreshold = prefs[@"threshold"] ? [prefs[@"threshold"] doubleValue] : 0.90;
+    savedFaceVector = prefs[@"faceVector"];
+}
+
 static void StartCameraScan(void) {
-    if (!isEnabled || !savedFaceVector || isScanning) return;
+    LoadPreferences();
+    if (!isEnabled || isScanning) return;
+
+    if (!savedFaceVector || savedFaceVector.count == 0) {
+        ShowStatusDot([UIColor systemOrangeColor]); // Оранжевый = лицо не найдено в файле настроек
+        return;
+    }
 
     SBLockScreenManager *lsManager = [objc_getClass("SBLockScreenManager") sharedInstance];
     if (!lsManager || ![lsManager isUILocked]) return;
+
+    // Проверяем разрешение системы (TCC) на камеру для SpringBoard
+    AVAuthorizationStatus authStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (authStatus == AVAuthorizationStatusDenied || authStatus == AVAuthorizationStatusRestricted) {
+        ShowStatusDot([UIColor systemRedColor]); // Красный = нет прав TCC на камеру для SpringBoard
+        return;
+    }
+    if (authStatus == AVAuthorizationStatusNotDetermined) {
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+            if (granted) StartCameraScan();
+            else ShowStatusDot([UIColor systemRedColor]);
+        }];
+        return;
+    }
 
     if (!camQueue) {
         camQueue = dispatch_queue_create("com.olegmmg.camunlock.scan", DISPATCH_QUEUE_SERIAL);
     }
 
     isScanning = YES;
+    ShowStatusDot([UIColor systemYellowColor]); // Жёлтый = камера запущена, ищет лицо
 
-    // Таймер безопасности: отключаем камеру через 4 секунды, если лицо не найдено
     if (timeoutTimer) [timeoutTimer invalidate];
     timeoutTimer = [NSTimer scheduledTimerWithTimeInterval:4.0 repeats:NO block:^(NSTimer * _Nonnull timer) {
         StopCameraScan();
@@ -197,31 +269,16 @@ static void StartCameraScan(void) {
     });
 }
 
-static void LoadPreferences(void) {
-    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:kPrefsPath];
-    if (!prefs) {
-        prefs = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.olegmmg.camunlockprefs.plist"];
-    }
-
-    isEnabled = prefs[@"enabled"] ? [prefs[@"enabled"] boolValue] : YES;
-    autoDismiss = prefs[@"autoDismiss"] ? [prefs[@"autoDismiss"] boolValue] : YES;
-    matchThreshold = prefs[@"threshold"] ? [prefs[@"threshold"] doubleValue] : 0.94;
-    savedFaceVector = prefs[@"faceVector"];
-}
-
 static void PreferencesChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
     dispatch_async(dispatch_get_main_queue(), ^{
         LoadPreferences();
     });
 }
 
-#pragma mark - Хуки экрана блокировки iOS 15-16
-
 %hook CSCoverSheetViewController
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    // Небольшая задержка 0.3 сек при включении экрана для плавного старта камеры
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         StartCameraScan();
     });
@@ -229,7 +286,6 @@ static void PreferencesChangedCallback(CFNotificationCenterRef center, void *obs
 
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
-    // Мгновенно освобождаем камеру при уходе с экрана блокировки или открытии штатной Камеры
     StopCameraScan();
 }
 
