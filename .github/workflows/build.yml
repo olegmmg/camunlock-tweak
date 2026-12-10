@@ -16,10 +16,12 @@ jobs:
           THEOS_URL=$(echo "aHR0cHM6Ly9naXRodWIuY29tL3RoZW9zL3RoZW9zLmdpdA==" | base64 -d)
           git clone --recursive "$THEOS_URL" /Users/runner/theos
 
-      - name: Build Package
+      - name: Set permissions and Build Package
         env:
           THEOS: /Users/runner/theos
-        run: make package FINALPACKAGE=1
+        run: |
+          chmod 755 layout/DEBIAN/postinst
+          make package FINALPACKAGE=1
 
       - name: Upload Deb
         uses: actions/upload-artifact@v4
