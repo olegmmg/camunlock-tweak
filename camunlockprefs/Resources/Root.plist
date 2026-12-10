@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Основные</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.olegmmg.camunlockprefs</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>Включить CamUnlock</string>
+			<key>PostNotification</key>
+			<string>com.olegmmg.camunlockprefs/ReloadPrefs</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.olegmmg.camunlockprefs</string>
+			<key>key</key>
+			<string>autoDismiss</string>
+			<key>label</key>
+			<string>Сразу открывать рабочий стол</string>
+			<key>PostNotification</key>
+			<string>com.olegmmg.camunlockprefs/ReloadPrefs</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Точность совпадения лица (0.85 – 0.99)</string>
+			<key>footerText</key>
+			<string>Если выключить «Сразу открывать рабочий стол», при совпадении лица просто раскроется верхний замочек Face ID.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>0.94</real>
+			<key>defaults</key>
+			<string>com.olegmmg.camunlockprefs</string>
+			<key>key</key>
+			<string>threshold</string>
+			<key>min</key>
+			<real>0.85</real>
+			<key>max</key>
+			<real>0.99</real>
+			<key>showValue</key>
+			<true/>
+			<key>PostNotification</key>
+			<string>com.olegmmg.camunlockprefs/ReloadPrefs</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>CamUnlock</string>
+</dict>
+</plist>
