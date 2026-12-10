@@ -1,0 +1,9 @@
+Package: com.olegmmg.camunlock
+Name: CamUnlock
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Face unlock via front camera using Apple Vision
+Maintainer: olegmmg
+Author: olegmmg
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader
